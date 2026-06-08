@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hydrogen Energy Level Diagram · 9702 Topic 22.4</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #050a18; font-family: Georgia, serif; color: #e2e8f0; }
+  button { font-family: Georgia, serif; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+
+const LEVELS = [
+  { n: 1, E: -13.6,  label: "n = 1  (Ground state)" },
+  { n: 2, E: -3.40,  label: "n = 2" },
+  { n: 3, E: -1.51,  label: "n = 3" },
+  { n: 4, E: -0.85,  label: "n = 4" },
+  { n: 5, E: -0.54,  label: "n = 5" },
+  { n: 6, E: -0.38,  label: "n = 6" },
+  { n: "∞", E: 0,    label: "n = ∞  (Ionisation)" },
+];
+
+const SERIES = [
+  { name: "Lyman",   region: "Ultraviolet",        to: 1, color: "#a855f7" },
+  { name: "Balmer",  region: "Visible / Near-UV",  to: 2, color: "#22d3ee" },
+  { name: "Paschen", region: "Infrared",            to: 3, color: "#f97316" },
+];
+
+function toStdForm(val, dp) {
+  const str = val.toExponential(dp);
+  const [coeff, exp] = str.split('e');
+  const expNum = parseInt(exp, 10);
+  const supDigits = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  const expStr = String(Math.abs(expNum)).split('').map(d => supDigits[d]).join('');
+  return coeff + ' \u00d7 10' + (expNum < 0 ? '\u207b' : '') + expStr;
+}
+function eVtoJ(eV)    { return toStdForm(Math.abs(eV) * 1.6e-19, 2); }
+function wavelength(dE) {
+  const lam = (6.63e-34 * 3e8) / (Math.abs(dE) * 1.6e-19);
+  return (lam * 1e9).toFixed(1);
+}
+function frequency(dE) {
+  return toStdForm((Math.abs(dE) * 1.6e-19) / 6.63e-34, 2);
+}
+function getColor(lam_nm) {
+  const l = parseFloat(lam_nm);
+  if (l < 380) return "#c084fc";
+  if (l < 450) return "#818cf8";
+  if (l < 495) return "#38bdf8";
+  if (l < 570) return "#4ade80";
+  if (l < 590) return "#facc15";
+  if (l < 620) return "#fb923c";
+  if (l < 750) return "#f87171";
+  return "#fca5a5";
+}
+function getRegion(lam_nm) {
+  const l = parseFloat(lam_nm);
+  if (l < 10)  return "X-ray";
+  if (l < 380) return "Ultraviolet";
+  if (l < 750) return "Visible";
+  return "Infrared";
+}
+
+const DIAGRAM_H = 680;
+const E_MIN = -14.5;
+const E_MAX = 0.8;
+function eToY(e) {
+  return DIAGRAM_H * (1 - (e - E_MIN) / (E_MAX - E_MIN));
+}
+
+// Build a wavy SVG path travelling horizontally from x0 to x1 at height y
+// wavelength of wiggle ~16px, amplitude 7px
+function wavyPath(x0, x1, y, phase) {
+  const wl = 16; const amp = 7;
+  let d = `M ${x0} ${y}`;
+  const steps = Math.ceil((x1 - x0) / 2);
+  for (let i = 1; i <= steps; i++) {
+    const x = x0 + (i / steps) * (x1 - x0);
+    const dy = amp * Math.sin(((x - x0) / wl) * 2 * Math.PI + phase);
+    d += ` L ${x} ${y + dy}`;
+  }
+  return d;
+}
+
+function App() {
+  const [from, setFrom]                 = React.useState(null);
+  const [to,   setTo]                   = React.useState(null);
+  const [mode, setMode]                 = React.useState("emission");
+  const [activeSeries, setActiveSeries] = React.useState(null);
+  // electron animation: 0→1 along the vertical arrow
+  const [electronProg, setElectronProg] = React.useState(null);
+  // photon animation: 0→1 along horizontal wavy path
+  const [photonProg,   setPhotonProg]   = React.useState(null);
+  const [phase, setPhase]               = React.useState(0);
+  const [photonAngle, setPhotonAngle]   = React.useState(0); // radians, emission direction
+  const animRef  = React.useRef(null);
+  const phaseRef = React.useRef(0);
+
+  const numericLevels = LEVELS.filter(l => l.n !== "∞");
+
+  const dE          = (from && to) ? Math.abs(from.E - to.E) : null;
+  const lam         = dE ? wavelength(dE) : null;
+  const freq        = dE ? frequency(dE)  : null;
+  const photonColor = lam ? getColor(lam) : "#fff";
+  const region      = lam ? getRegion(lam) : null;
+
+  function handleLevelClick(level) {
+    if (!from) {
+      setFrom(level);
+    } else if (!to) {
+      if (level.n === from.n) { setFrom(null); return; }
+      if (mode === "emission") {
+        if (level.E < from.E) { setTo(level); triggerAnim(from, level); }
+        else { setFrom(level); setTo(null); }
+      } else {
+        if (level.E > from.E) { setTo(level); triggerAnim(from, level); }
+        else { setFrom(level); setTo(null); }
+      }
+    } else {
+      setFrom(level); setTo(null);
+      setElectronProg(null); setPhotonProg(null);
+    }
+  }
+
+  // Emission:   Phase 1 = electron drops (scaled), Phase 2 = photon flies out right (0.7s)
+  // Absorption: Phase 1 = photon flies in from right (0.7s), Phase 2 = electron jumps up (scaled)
+  // Electron speed is constant: calibrated so the n=2→1 jump takes 800ms.
+  const REF_DIST = Math.abs(eToY(-3.40) - eToY(-13.6)); // pixel height of 2→1 jump
+  const REF_DUR  = 800; // ms for that reference jump
+  const PX_PER_MS = REF_DIST / REF_DUR;
+
+  function triggerAnim(f, t) {
+    cancelAnimationFrame(animRef.current);
+    const isEmission = f.E > t.E;
+    const pixelDist    = Math.abs(eToY(f.E) - eToY(t.E));
+    const ELECTRON_DUR = pixelDist / PX_PER_MS;
+    const PHOTON_DUR   = 700;
+
+    if (isEmission) {
+      // pick a random direction (avoid straight down into the diagram)
+      const angle = Math.random() * 2 * Math.PI;
+      setPhotonAngle(angle);
+      setElectronProg(0); setPhotonProg(null);
+      let start = null;
+      function stepE(ts) {
+        if (!start) start = ts;
+        const elapsed = ts - start;
+        if (elapsed < ELECTRON_DUR) {
+          setElectronProg(elapsed / ELECTRON_DUR);
+          animRef.current = requestAnimationFrame(stepE);
+        } else if (elapsed < ELECTRON_DUR + PHOTON_DUR) {
+          setElectronProg(1);
+          const pp = (elapsed - ELECTRON_DUR) / PHOTON_DUR;
+          setPhotonProg(pp);
+          phaseRef.current = pp * Math.PI * 4;
+          setPhase(phaseRef.current);
+          animRef.current = requestAnimationFrame(stepE);
+        } else {
+          setElectronProg(1); setPhotonProg(1);
+        }
+      }
+      animRef.current = requestAnimationFrame(stepE);
+    } else {
+      // absorption: photon arrives first, then electron jumps
+      setPhotonProg(0); setElectronProg(null);
+      let start = null;
+      function stepA(ts) {
+        if (!start) start = ts;
+        const elapsed = ts - start;
+        if (elapsed < PHOTON_DUR) {
+          const pp = elapsed / PHOTON_DUR;
+          setPhotonProg(pp);
+          phaseRef.current = pp * Math.PI * 4;
+          setPhase(phaseRef.current);
+          animRef.current = requestAnimationFrame(stepA);
+        } else if (elapsed < PHOTON_DUR + ELECTRON_DUR) {
+          setPhotonProg(1);
+          setElectronProg((elapsed - PHOTON_DUR) / ELECTRON_DUR);
+          animRef.current = requestAnimationFrame(stepA);
+        } else {
+          setPhotonProg(1); setElectronProg(1);
+        }
+      }
+      animRef.current = requestAnimationFrame(stepA);
+    }
+  }
+
+  React.useEffect(() => () => cancelAnimationFrame(animRef.current), []);
+
+  function reset() {
+    setFrom(null); setTo(null);
+    setElectronProg(null); setPhotonProg(null);
+    setActiveSeries(null);
+  }
+
+  const seriesTransitions = activeSeries
+    ? numericLevels
+        .filter(l => l.n > activeSeries.to)
+        .map(l => ({ from: l, to: LEVELS.find(x => x.n === activeSeries.to) }))
+    : [];
+
+  const hint = !from
+    ? (mode === "emission" ? "Select the higher energy level (where the electron starts)" : "Select the lower energy level (where the electron starts)")
+    : !to
+    ? (mode === "emission" ? "Now select a lower energy level" : "Now select a higher energy level")
+    : "Click any level to start a new transition";
+
+  return (
+    <div style={{ minHeight:"100vh", background:"#050a18", fontFamily:"Georgia,serif", color:"#e2e8f0",
+                  display:"flex", flexDirection:"column", alignItems:"center", padding:"28px 16px 48px" }}>
+
+      {/* Header */}
+      <div style={{ textAlign:"center", marginBottom:28 }}>
+        <div style={{ fontSize:13, letterSpacing:4, color:"#94a3b8", textTransform:"uppercase", marginBottom:8 }}>
+          Cambridge A Level Physics · Topic 22.4
+        </div>
+        <h1 style={{ fontSize:34, fontWeight:"normal", color:"#f1f5f9", margin:0, letterSpacing:1 }}>
+          Hydrogen Energy Level Diagram
+        </h1>
+        <div style={{ fontSize:15, color:"#94a3b8", marginTop:8 }}>
+          Click two energy levels to calculate the emitted or absorbed photon
+        </div>
+      </div>
+
+      <div style={{ display:"flex", gap:40, alignItems:"flex-start", flexWrap:"wrap", justifyContent:"center" }}>
+
+        {/* DIAGRAM */}
+        <div>
+          <svg width={420} height={DIAGRAM_H+20} style={{ overflow:"hidden" }}>
+
+            <defs>
+              {SERIES.map(s => (
+                <marker key={s.name} id={`arr-${s.name}`} markerWidth={6} markerHeight={6} refX={6} refY={3} orient="auto">
+                  <path d="M0,0 L0,6 L6,3 z" fill={s.color} opacity={0.7}/>
+                </marker>
+              ))}
+              {/* Electron arrow (downward for emission, upward for absorption) */}
+              <marker id="arr-electron" markerWidth={8} markerHeight={8} refX={4} refY={4} orient="auto">
+                <path d="M0,0 L0,8 L8,4 z" fill={photonColor}/>
+              </marker>
+              {/* Photon arrow (rightward) */}
+              <marker id="arr-photon" markerWidth={8} markerHeight={8} refX={0} refY={4} orient="auto">
+                <path d="M0,0 L0,8 L8,4 z" fill={photonColor}/>
+              </marker>
+              <filter id="glow">
+                <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+              <filter id="glow-soft">
+                <feGaussianBlur stdDeviation="2" result="coloredBlur"/>
+                <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+
+            {/* Y axis */}
+            <line x1={90} y1={0} x2={90} y2={DIAGRAM_H} stroke="#1e3a5f" strokeWidth={1.5}/>
+            <text x={14} y={DIAGRAM_H/2} fill="#94a3b8" fontSize={13} textAnchor="middle"
+              transform={`rotate(-90,14,${DIAGRAM_H/2})`} fontFamily="Georgia,serif">
+              Energy / eV
+            </text>
+
+            {/* Series arrows */}
+            {seriesTransitions.map(({from:f, to:t}, i) => {
+              const x  = 150 + i*26;
+              const y1 = eToY(f.E);
+              const y2 = eToY(t.E);
+              return (
+                <line key={i} x1={x} y1={y1} x2={x} y2={y2}
+                  stroke={activeSeries.color} strokeWidth={1.5} opacity={0.5}
+                  markerEnd={`url(#arr-${activeSeries.name})`}/>
+              );
+            })}
+
+            {/* Energy levels */}
+            {LEVELS.map(lev => {
+              const y      = eToY(lev.E);
+              const isFrom = from?.n === lev.n;
+              const isTo   = to?.n   === lev.n;
+              const isSel  = isFrom || isTo;
+              const isInf  = lev.n === "∞";
+              return (
+                <g key={lev.n} onClick={() => !isInf && handleLevelClick(lev)}
+                   style={{ cursor: isInf ? "default" : "pointer" }}>
+                  {!isInf && <rect x={90} y={y-12} width={290} height={24} fill="transparent"/>}
+                  {/* Base line — always visible */}
+                  <line x1={90} y1={y} x2={385} y2={y}
+                    stroke={isInf ? "#1e3a5f" : "#1e40af"}
+                    strokeWidth={isInf ? 1 : 1.5}
+                    strokeDasharray={isInf ? "4,4" : "none"}/>
+                  {/* Highlight overlay when selected */}
+                  {isSel && (
+                    <line x1={90} y1={y} x2={385} y2={y}
+                      stroke={photonColor} strokeWidth={2.5}
+                      filter="url(#glow)" opacity={0.85}/>
+                  )}
+                  <line x1={84} y1={y} x2={96} y2={y} stroke="#94a3b8" strokeWidth={1}/>
+                  <text x={80} y={y+5} fill={isSel ? photonColor : "#94a3b8"}
+                    fontSize={12} textAnchor="end" fontFamily="Georgia,serif">{lev.E}</text>
+                  <text x={393} y={y+5} fill={isSel ? photonColor : "#94a3b8"}
+                    fontSize={12} fontFamily="Georgia,serif">{lev.n==="∞" ? "∞" : `n=${lev.n}`}</text>
+                  {isSel && <circle cx={93} cy={y} r={5} fill={photonColor} filter="url(#glow)"/>}
+                </g>
+              );
+            })}
+
+            {/* ── ELECTRON TRANSITION ARROW ── */}
+            {(() => {
+              if (!from || !to) return null;
+              const x       = 240;
+              const yFrom   = eToY(from.E);
+              const yTo     = eToY(to.E);
+              // draw full static arrow once electron anim is done
+              const prog    = electronProg ?? 0;
+              const yCurrent = yFrom + (yTo - yFrom) * prog;
+              const arrowLen = Math.abs(yTo - yFrom);
+              // label
+              const labelX = x + 14;
+              const labelY = (yFrom + yTo) / 2;
+              return (
+                <g>
+                  {/* dashed background track */}
+                  <line x1={x} y1={yFrom} x2={x} y2={yTo}
+                    stroke={photonColor} strokeWidth={1} opacity={0.2} strokeDasharray="4,3"/>
+                  {/* solid arrow up to current progress */}
+                  {arrowLen > 4 && (
+                    <line x1={x} y1={yFrom} x2={x} y2={yCurrent}
+                      stroke={photonColor} strokeWidth={2.5}
+                      markerEnd={prog >= 0.98 ? "url(#arr-electron)" : "none"}
+                      filter="url(#glow)" opacity={0.95}/>
+                  )}
+                  {/* electron dot */}
+                  <circle cx={x} cy={yCurrent} r={6}
+                    fill={photonColor} filter="url(#glow)" opacity={0.95}/>
+                  {/* e⁻ label */}
+                  <text x={x} y={yCurrent-12} fill={photonColor} fontSize={11}
+                    textAnchor="middle" fontFamily="Georgia,serif" opacity={0.9}>e⁻</text>
+                  {/* ΔE label on arrow */}
+                  {prog >= 0.98 && (
+                    <text x={labelX} y={labelY+4} fill={photonColor} fontSize={12}
+                      fontFamily="Georgia,serif" opacity={0.7}>ΔE</text>
+                  )}
+                </g>
+              );
+            })()}
+
+            {/* ── WAVY PHOTON ── */}
+            {(() => {
+              if (!from || !to || photonProg === null) return null;
+              const isEmission = mode === "emission";
+              const WAVE_LEN   = 30;
+              const xAtom      = 243;
+              const xRightEdge = 420;
+
+              if (isEmission) {
+                // photon travels in a random direction from the electron position
+                const yMid  = eToY(to.E);
+                const SVG_W = 420;
+                const SVG_H = DIAGRAM_H + 20;
+                const cos   = Math.cos(photonAngle);
+                const sin   = Math.sin(photonAngle);
+
+                // Distance from (xAtom, yMid) to each edge along this direction
+                // We want the distance until the TAIL (not tip) is fully off screen,
+                // so add WAVE_LEN on top of the edge distance.
+                const dists = [];
+                if (cos > 0)  dists.push((SVG_W - xAtom) / cos);
+                if (cos < 0)  dists.push((0      - xAtom) / cos);
+                if (sin > 0)  dists.push((SVG_H  - yMid)  / sin);
+                if (sin < 0)  dists.push((0      - yMid)  / sin);
+                const edgeDist   = Math.min(...dists.filter(d => d > 0));
+                const totalTravel = edgeDist + WAVE_LEN; // tail clears the edge
+
+                const dist  = totalTravel * photonProg;
+                const tipX  = xAtom + cos * dist;
+                const tipY  = yMid  + sin * dist;
+                const tailX = xAtom + cos * Math.max(0, dist - WAVE_LEN);
+                const tailY = yMid  + sin * Math.max(0, dist - WAVE_LEN);
+
+                const visLen = Math.min(dist, WAVE_LEN);
+                if (visLen < 1) return null;
+
+                const flatPath = wavyPath(0, visLen, 0, phase);
+                const deg = (photonAngle * 180) / Math.PI;
+
+                // hide once both tip and tail are off screen
+                const offScreen = tipX < -WAVE_LEN || tipX > SVG_W + WAVE_LEN ||
+                                  tipY < -WAVE_LEN || tipY > SVG_H + WAVE_LEN;
+                const tailOff   = tailX < 0 || tailX > SVG_W || tailY < 0 || tailY > SVG_H;
+                if (offScreen && tailOff) return null;
+
+                // arrowhead triangle at tip
+                const aw = 7;
+                const ax = Math.cos(photonAngle + Math.PI * 0.85) * aw;
+                const ay = Math.sin(photonAngle + Math.PI * 0.85) * aw;
+                const bx = Math.cos(photonAngle - Math.PI * 0.85) * aw;
+                const by = Math.sin(photonAngle - Math.PI * 0.85) * aw;
+                const arrowPts = `${tipX},${tipY} ${tipX+ax},${tipY+ay} ${tipX+bx},${tipY+by}`;
+                const arrowOnScreen = tipX >= 0 && tipX <= SVG_W && tipY >= 0 && tipY <= SVG_H;
+
+                const labelDist = Math.max(0, dist - WAVE_LEN / 2);
+                const labelX = xAtom + cos * labelDist - sin * 13;
+                const labelY = yMid  + sin * labelDist + cos * 13;
+                const labelOnScreen = labelX > 0 && labelX < SVG_W && labelY > 0 && labelY < SVG_H;
+                return (
+                  <g filter="url(#glow-soft)">
+                    <g transform={`translate(${tailX},${tailY}) rotate(${deg})`}>
+                      <path d={flatPath} fill="none" stroke={photonColor} strokeWidth={2.2} opacity={0.9}/>
+                    </g>
+                    {dist > 4 && arrowOnScreen && (
+                      <polygon points={arrowPts} fill={photonColor} opacity={0.95}/>
+                    )}
+                    {photonProg > 0.1 && photonProg < 0.9 && labelOnScreen && (
+                      <text x={labelX} y={labelY}
+                        fill={photonColor} fontSize={12} textAnchor="middle"
+                        fontFamily="Georgia,serif" opacity={0.8}>hf</text>
+                    )}
+                  </g>
+                );
+              } else {
+                // Absorption: two phases based on photonProg (0→1)
+                // Phase A (0→0.5): tip travels from right edge to xAtom — photon approaching
+                // Phase B (0.5→1): tip is at xAtom, tail continues leftward to xAtom — photon consumed
+                const yMid       = eToY(from.E);
+                const xStartTip  = xRightEdge + WAVE_LEN;
+                const approachEnd = 0.85; // tip hits electron at 85% — long approach, quick absorption
+
+                let xTip, xTail;
+                if (photonProg <= approachEnd) {
+                  // tip moving left toward xAtom
+                  const p = photonProg / approachEnd;
+                  xTip  = xStartTip - (xStartTip - xAtom) * p;
+                  xTail = xTip + WAVE_LEN;
+                } else {
+                  // tip has arrived; tail snaps in quickly
+                  const p = (photonProg - approachEnd) / (1 - approachEnd);
+                  xTip  = xAtom;
+                  xTail = xAtom + WAVE_LEN * (1 - p);
+                }
+
+                const drawFrom = Math.max(xTip, xAtom);
+                const drawTo   = Math.min(xTail, xRightEdge);
+                if (drawTo <= drawFrom) return null;
+                const path = wavyPath(drawFrom, drawTo, yMid, phase);
+                // fade out opacity as wave is consumed
+                const opacity = photonProg > approachEnd
+                  ? 0.9 * (1 - (photonProg - approachEnd) / (1 - approachEnd))
+                  : 0.9;
+                const arrowVisible = photonProg < approachEnd;
+                return (
+                  <g filter="url(#glow-soft)" opacity={opacity}>
+                    <path d={path} fill="none" stroke={photonColor} strokeWidth={2.2}/>
+                    {arrowVisible && (
+                      <polygon
+                        points={`${drawFrom},${yMid} ${drawFrom+7},${yMid-4} ${drawFrom+7},${yMid+4}`}
+                        fill={photonColor}/>
+                    )}
+                    {photonProg > 0.05 && photonProg < approachEnd * 0.9 && (
+                      <text x={Math.max(xTip + WAVE_LEN/2, xAtom + 10)} y={yMid - 14}
+                        fill={photonColor} fontSize={12} textAnchor="middle"
+                        fontFamily="Georgia,serif">hf</text>
+                    )}
+                  </g>
+                );
+              }
+            })()}
+          </svg>
+
+          <div style={{ fontSize:13, color:"#94a3b8", textAlign:"center", marginTop:6, maxWidth:420 }}>
+            {hint}
+          </div>
+        </div>
+
+        {/* RIGHT PANEL */}
+        <div style={{ display:"flex", flexDirection:"column", gap:10, width:260, height: DIAGRAM_H+20, justifyContent:"space-between" }}>
+
+          {/* Mode toggle */}
+          <div style={{ display:"flex", borderRadius:8, overflow:"hidden", border:"1px solid #1e3a5f", flexShrink:0 }}>
+            {["emission","absorption"].map(m => (
+              <button key={m} onClick={() => { setMode(m); reset(); }} style={{
+                flex:1, padding:"9px 0", fontSize:13, border:"none", cursor:"pointer",
+                background: mode===m ? "#1e40af" : "#0f172a",
+                color:       mode===m ? "#bfdbfe" : "#94a3b8",
+                letterSpacing:0.5, transition:"all 0.2s",
+              }}>
+                {m.charAt(0).toUpperCase()+m.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          {/* Results */}
+          <div style={{ background:"#0f172a", border:"1px solid #1e3a5f", borderRadius:12, padding:"12px 14px", flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+            {from && to ? (
+              <>
+                <div style={{ fontSize:9, letterSpacing:3, color:"#94a3b8", marginBottom:8, textTransform:"uppercase" }}>
+                  Transition
+                </div>
+                <div style={{ fontSize:18, color:photonColor, marginBottom:10, filter:`drop-shadow(0 0 8px ${photonColor})` }}>
+                  n = {from.n} → n = {to.n}
+                </div>
+                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"8px 6px", fontSize:11 }}>
+                  {[
+                    ["ΔE",        `${dE?.toFixed(2)} eV`],
+                    ["ΔE (J)",    `${eVtoJ(dE)} J`],
+                    ["Frequency", `${freq} Hz`],
+                    ["Wavelength",`${lam} nm`],
+                    ["Region",    region],
+                    ["Type",      mode==="emission" ? "Photon emitted" : "Photon absorbed"],
+                  ].map(([k,v]) => (
+                    <div key={k}>
+                      <div style={{ color:"#94a3b8", fontSize:9, letterSpacing:1, textTransform:"uppercase" }}>{k}</div>
+                      <div style={{ color:"#e2e8f0", fontWeight:"bold", marginTop:2 }}>{v}</div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{
+                  marginTop:12, height:28, borderRadius:6,
+                  background: region==="Ultraviolet" ? "linear-gradient(90deg,#7c3aed,#a855f7)"
+                            : region==="Infrared"    ? "linear-gradient(90deg,#b91c1c,#7f1d1d)"
+                            : `linear-gradient(90deg,${photonColor}88,${photonColor})`,
+                  boxShadow:`0 0 16px ${photonColor}66`,
+                  display:"flex", alignItems:"center", justifyContent:"center",
+                  fontSize:10, color:"#fff", letterSpacing:2,
+                }}>
+                  {region==="Visible" ? `${lam} nm  ·  ${region}` : region}
+                </div>
+              </>
+            ) : (
+              <div style={{ color:"#94a3b8", fontSize:12, textAlign:"center", lineHeight:1.8 }}>
+                Select two energy levels<br/>to see the photon calculation
+              </div>
+            )}
+          </div>
+
+          {/* Series */}
+          <div style={{ background:"#0f172a", border:"1px solid #1e3a5f", borderRadius:12, padding:"12px 14px", flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+            <div style={{ fontSize:9, letterSpacing:3, color:"#94a3b8", marginBottom:8, textTransform:"uppercase" }}>
+              Spectral Series
+            </div>
+            {SERIES.map(s => (
+              <div key={s.name}
+                onClick={() => setActiveSeries(activeSeries?.name===s.name ? null : s)}
+                style={{
+                  display:"flex", alignItems:"center", gap:10,
+                  padding:"6px 8px", borderRadius:6, cursor:"pointer", marginBottom:4,
+                  background: activeSeries?.name===s.name ? "#0f2144" : "transparent",
+                  border:`1px solid ${activeSeries?.name===s.name ? s.color+"66" : "transparent"}`,
+                  transition:"all 0.2s",
+                }}>
+                <div style={{ width:9, height:9, borderRadius:"50%", background:s.color, flexShrink:0 }}/>
+                <div>
+                  <div style={{ fontSize:12, color:"#cbd5e1" }}>{s.name} series</div>
+                  <div style={{ fontSize:10, color:"#94a3b8" }}>→ n={s.to}  ·  {s.region}</div>
+                </div>
+              </div>
+            ))}
+            <div style={{ fontSize:10, color:"#94a3b8", marginTop:8 }}>Click a series to highlight its transitions</div>
+          </div>
+
+          {/* Equations */}
+          <div style={{ background:"#0f172a", border:"1px solid #1e3a5f", borderRadius:12, padding:"12px 14px", flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+            <div style={{ fontSize:9, letterSpacing:3, color:"#94a3b8", marginBottom:8, textTransform:"uppercase" }}>
+              Key Equations
+            </div>
+            {[
+              ["hf = E₁ − E₂",      "Photon energy (emission)"],
+              ["E = hf = hc/λ",      "Photon energy"],
+              ["1 eV = 1.60×10⁻¹⁹ J","Unit conversion"],
+            ].map(([eq,desc]) => (
+              <div key={eq} style={{ marginBottom:8 }}>
+                <div style={{ fontFamily:"monospace", color:"#93c5fd", fontSize:12 }}>{eq}</div>
+                <div style={{ color:"#94a3b8", fontSize:10 }}>{desc}</div>
+              </div>
+            ))}
+          </div>
+
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
